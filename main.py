@@ -1,93 +1,129 @@
+#!/usr/bin/env python3
 import sys
 import os
+import glob
 
 def solve():
-    input_dir = "/input"
-    output_dir = "/output"
-    
-    os.makedirs(output_dir, exist_ok=True)
-    
-    input_files = [f for f in os.listdir(input_dir) if f.endswith('.in')]
+    input_files = glob.glob('/input/*.in')
     if not input_files:
         return
-    
     input_file = input_files[0]
-    input_path = os.path.join(input_dir, input_file)
-    output_path = os.path.join(output_dir, os.path.splitext(input_file)[0] + '.out')
+    stem = os.path.splitext(os.path.basename(input_file))[0]
     
-    with open(input_path, 'r') as f:
-        data = f.read()
-    
-    it = iter(map(int, data.split()))
-    T = next(it)
-    results = []
+    data = open(input_file, 'rb').read().split()
+    if not data:
+        return
+    it = iter(data)
+    T = int(next(it))
+    out_lines = []
     
     for _ in range(T):
-        N = next(it)
-        M = next(it)
+        N = int(next(it))
+        M = int(next(it))
         adj = [0] * N
         for _ in range(M):
-            u = next(it)
-            v = next(it)
-            adj[u] |= 1 << v
-            adj[v] |= 1 << u
+            u = int(next(it))
+            v = int(next(it))
+            if u != v:
+                adj[u] |= 1 << v
+                adj[v] |= 1 << u
         
-        memo = {}
-        
-        def greedy_matching_lower_bound(alive_mask):
-            count = 0
-            used = 0
-            for v in range(N):
-                if (alive_mask >> v) & 1 and not (used >> v) & 1:
-                    nbrs = adj[v] & alive_mask
-                    if nbrs:
-                        u = (nbrs & -nbrs).bit_length() - 1
-                        used |= (1 << v) | (1 << u)
-                        count += 1
-            return count
-        
-        def dfs(alive_mask, current_cover):
-            if alive_mask == 0:
-                return current_cover
-            
-            cached = memo.get(alive_mask)
-            if cached is not None:
-                return cached + current_cover
-            
-            lb = greedy_matching_lower_bound(alive_mask)
-            if current_cover + lb >= memo.get(alive_mask, float('inf')):
-                return float('inf')
-            
-            v = -1
-            max_deg = -1
-            for i in range(N):
-                if (alive_mask >> i) & 1:
-                    deg = (adj[i] & alive_mask).bit_count()
-                    if deg > max_deg:
-                        max_deg = deg
+        def greedy_upper_bound(mask):
+            cnt = 0
+            deg = [0] * N
+            m = mask
+            while m:
+                lsb = m & -m
+                v = (lsb.bit_length() - 1)
+                deg[v] = (adj[v] & mask).bit_count()
+                m -= lsb
+            while mask:
+                max_deg = -1
+                v = -1
+                m = mask
+                while m:
+                    lsb = m & -m
+                    i = (lsb.bit_length() - 1)
+                    if deg[i] > max_deg:
+                        max_deg = deg[i]
                         v = i
-            
-            if max_deg == 0:
-                memo[alive_mask] = 0
-                return current_cover
-            
-            nbrs = adj[v] & alive_mask
-            
-            take_v = dfs(alive_mask & ~(1 << v), current_cover + 1)
-            
-            exclude_mask = alive_mask & ~(1 << v) & ~nbrs
-            take_nbrs = dfs(exclude_mask, current_cover + nbrs.bit_count())
-            
-            best = min(take_v, take_nbrs)
-            memo[alive_mask] = best - current_cover
-            return best
+                    m -= lsb
+                if max_deg == 0:
+                    break
+                cnt += 1
+                mask &= ~(1 << v)
+                nbrs = adj[v] & mask
+                m = nbrs
+                while m:
+                    lsb = m & -m
+                    u = (lsb.bit_length() - 1)
+                    deg[u] -= 1
+                    m -= lsb
+            return cnt
         
         full_mask = (1 << N) - 1
-        result = dfs(full_mask, 0)
-        results.append(str(result))
+        best = greedy_upper_bound(full_mask)
+        memo = {}
+        
+        def strip_isolated(mask):
+            m = mask
+            while m:
+                lsb = m & -m
+                v = (lsb.bit_length() - 1)
+                if (adj[v] & mask) == 0:
+                    mask &= ~lsb
+                m -= lsb
+            return mask
+        
+        def dfs(mask, cost):
+            nonlocal best
+            if cost >= best:
+                return
+            mask = strip_isolated(mask)
+            if mask == 0:
+                best = cost
+                return
+            if mask in memo and memo[mask] <= cost:
+                return
+            memo[mask] = cost
+            
+            max_deg = -1
+            branch_v = -1
+            matching = 0
+            used = 0
+            m = mask
+            while m:
+                lsb = m & -m
+                v = (lsb.bit_length() - 1)
+                if not (used >> v) & 1:
+                    deg = (adj[v] & mask).bit_count()
+                    if deg > max_deg:
+                        max_deg = deg
+                        branch_v = v
+                    u_mask = adj[v] & mask & ~used
+                    if u_mask:
+                        u_lsb = u_mask & -u_mask
+                        u = (u_lsb.bit_length() - 1)
+                        matching += 1
+                        used |= (1 << v) | (1 << u)
+                m -= lsb
+            
+            if cost + matching >= best:
+                return
+            
+            v = branch_v
+            v_bit = 1 << v
+            nbrs = adj[v] & mask
+            
+            dfs(mask & ~v_bit, cost + 1)
+            dfs(mask & ~(v_bit | nbrs), cost + nbrs.bit_count())
+        
+        dfs(full_mask, 0)
+        out_lines.append(str(best))
     
-    with open(output_path, 'w') as f:
-        f.write('\n'.join(results) + '\n')
+    os.makedirs('/output', exist_ok=True)
+    with open(f'/output/{stem}.out', 'w') as f:
+        f.write('\n'.join(out_lines) + '\n')
 
 if __name__ == "__main__":
     solve()
